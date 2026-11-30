@@ -12,8 +12,8 @@ const float JOLT_POWER = 0.6;
 const unsigned long JOLT_MS = 40;
 
 // ---- Turn tuning ----
-const float MAX_SPEED  = 0.80;
-const float MIN_SPEED  = 0.50;
+const float MAX_SPEED  = 0.60;
+const float MIN_SPEED  = 0.40;
 const float KP         = 0.02;
 const float TOLERANCE  = 2.5;
 const unsigned long SETTLE_MS = 200;

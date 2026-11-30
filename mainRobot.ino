@@ -7,7 +7,7 @@
 
 // ---- Modes ----
 const bool ENCODER_TEST_MODE = false;  // true = Serial-controlled encoder test (never drives off). ROBOT ON A BOX!
-const bool DIAGNOSTIC_MODE = false;    // true = only print heading + all ultrasonics (never drives off)
+const bool DIAGNOSTIC_MODE = true;    // true = only print heading + all ultrasonics (never drives off)
 const bool DIAG_MOTORS_ON  = false;   // with DIAGNOSTIC_MODE: spin the wheels too. PUT THE ROBOT ON A BOX FIRST!
 const float DIAG_MOTOR_POWER = 0.4;   // same as FORWARD_SPEED, so the electrical noise matches real driving
 const bool USE_ARM = false;
@@ -169,15 +169,6 @@ void setup() {
   robotStop();
 
   Serial.begin(115200);
-
-  if (USE_ARM) {
-    armInit();
-    moveHome(HOME);
-  }
-
-  delay(1000);
-
-  //ultrasonicInit();
   imuInit();
   resetDirection();          // current way the robot faces = 0
 
@@ -185,6 +176,18 @@ void setup() {
   Serial.println(heading, 1);
 
   encodersBegin();
+
+  if (USE_ARM) {
+    armInit();
+    moveHome(HOME);
+    Serial.println("MOVED HOME");
+    return;
+  }
+
+  delay(1000);
+
+  //ultrasonicInit();
+
 
   // Encoder test mode (never returns)
   if (ENCODER_TEST_MODE) {
@@ -201,10 +204,7 @@ void setup() {
   }
 
   // Troubleshooting
-
   
-
-
   // ---- New style: relative turns, no angles to keep track of ----
   //forwardUntil(6);            // drive until 13 cm from the front wall
   //turnL();
@@ -236,8 +236,25 @@ void setup() {
   //turnToHeading(270);
   //driveUntilDistance(270, 40, FRONT_SENSOR, 0.4);
   //turnToHeading(0);
-  Serial.println("FOLLOWING RIGHT WALL");
-  followLeftWall(5.0);  
+  Serial.println("FOLLOWING LEFT WALL");
+  driveCm(15);
+  followLeftWall();
+  driveCm(3);
+  turnR();
+  delay(1000);
+  driveCm(-20);
+  turnR();
+  delay(1000);
+  driveCm(20);
+  delay(1000);
+  driveCm(-20);
+  turnL();
+  driveCm(20);
+  turnR();
+  driveCm(15);
+  followRightWall();
+  
+
   robotStop();
 
   if (USE_ARM) {
