@@ -11,19 +11,24 @@ const long move_del = 1000;            // pause after each move
 const float JOLT_POWER = 0.6;
 const unsigned long JOLT_MS = 40;
 
-// ---- Turn tuning ----
-const float MAX_SPEED  = 0.60;
-const float MIN_SPEED  = 0.40;
-const float KP         = 0.02;
-const float TOLERANCE  = 2.5;
-const unsigned long SETTLE_MS = 200;
-const unsigned long TURN_TIMEOUT_MS = 0;
-
-// ---- Stall recovery ----
-const unsigned long STALL_CHECK_MS = 120;
-const float STALL_MIN_MOVE = 0.5;
-const float BOOST_STEP     = 0.04;
-const float MAX_TURN_POWER = 0.8;
+// ---- Turn tuning (smooth turns) ----
+const float TURN_MAX_POWER   = 0.60;  // cruising power for big turns
+const float TURN_MIN_POWER   = 0.32;  // power right at the target. Must still keep it rotating:
+                                      // if turns stall just before the target, raise to 0.35-0.38
+const float TURN_START_POWER = 0.40;  // power at the very start, ramps up to MAX over TURN_RAMP_MS
+const unsigned long TURN_RAMP_MS = 200;
+const float TURN_SLOW_DEG    = 45.0;  // start slowing down this many degrees before the target
+const float TURN_COAST_S     = 0.08;  // cut power early by (turn speed x this). Overshoots -> raise,
+                                      // stops short -> lower
+const float TURN_DONE_DEG    = 3.0;   // close enough: no correction needed
+const int   TURN_MAX_TRIES   = 3;     // main move + up to 2 small corrections
+const float TURN_STUCK_RATE  = 5.0;   // deg/s: turning slower than this = stuck
+const unsigned long TURN_STUCK_MS = 150;
+const float TURN_BOOST_STEP  = 0.05;  // extra power added every TURN_STUCK_MS while stuck
+const float TURN_MAX_BOOST   = 0.30;
+const float TURN_ABS_MAX_POWER = 0.85;
+const unsigned long TURN_MOVE_TIMEOUT_MS = 4000;
+const float TOLERANCE  = 2.5;         // used by driveForward()
 
 // ---- Straight-driving tuning ----
 const float FORWARD_SPEED  = 0.50;
@@ -33,7 +38,7 @@ const float DRIVE_DEADBAND = 1.0;
 
 // ---- Drive-until-obstacle tuning ----
 const unsigned long PING_INTERVAL_MS = 70;   // must be > US_SAME_SENSOR_MS (60), or every other
-                                              // "confirming" reading is just a cached copy of the last one
+                                             // "confirming" reading is just a cached copy of the last one
 const int CONFIRM_READINGS = 2;
 const unsigned long DRIVE_TIMEOUT_MS = 15000;
 const float SLOW_START_CM   = 35.0;   // begin slowing this far from the stop distance... (cm reading)
@@ -58,60 +63,101 @@ void jolt(float power = JOLT_POWER, unsigned long ms = JOLT_MS, bool stopAfter =
   }
 }
 
-void turnToHeading(float target) {
-  unsigned long start = millis();
-  unsigned long inTolSince = 0;
-  unsigned long lastPrint = 0;
+// ======================================================
+//  Smooth turning
+// ======================================================
+// One "move" = ramp the power up, cruise, slow down over the last TURN_SLOW_DEG,
+// and cut the power a little EARLY (turn speed x TURN_COAST_S) so the robot
+// coasts onto the target instead of past it. Then it waits until it has
+// stopped, checks, and only if it's more than TURN_DONE_DEG off does a small
+// correction move (same smooth move, just short). No more shoving back and
+// forth at 0.40 around a 2.5 deg window.
+//
+// Stuck handling: a skid-steer robot sometimes sticks for a moment. If it's
+// turning slower than TURN_STUCK_RATE for TURN_STUCK_MS, power goes up a bit;
+// as soon as it moves again, the extra power is dropped quickly (the old code
+// kept it for ~0.5 s, which is what made it lurch).
 
+// One smooth rotation toward target. Returns when power is cut.
+void turnMove(float target) {
+  unsigned long start = millis(), stuckSince = 0, lastPrint = 0;
   float boost = 0;
-  float lastCheckHeading;
-  unsigned long lastCheck = millis();
 
-  updateHeading();
-  lastCheckHeading = heading;
-
-  while (TURN_TIMEOUT_MS == 0 || millis() - start < TURN_TIMEOUT_MS) {
+  while (millis() - start < TURN_MOVE_TIMEOUT_MS) {
     updateHeading();
-    float err = wrapAngle(target - heading);
+    float err  = wrapAngle(target - heading);
+    float aerr = fabs(err);
+    float closing = (err > 0) ? headingRate : -headingRate;   // deg/s toward the target (+)
 
-    if (millis() - lastPrint > 200) {
-      lastPrint = millis();
-      Serial.print("Turning... heading: ");
-      Serial.print(heading, 1);
-      Serial.print("  error: ");
-      Serial.print(err, 1);
-      Serial.print("  boost: ");
-      Serial.println(boost, 2);
-    }
+    // Cut power early: what's left will be covered by coasting.
+    float coastDeg = max(0.0f, closing) * TURN_COAST_S;
+    if (aerr <= TURN_DONE_DEG * 0.5 + coastDeg) break;
 
-    if (fabs(err) <= TOLERANCE) {
-      robotStop();
-      boost = 0;
-      if (inTolSince == 0) inTolSince = millis();
-      if (millis() - inTolSince >= SETTLE_MS) break;
-      lastCheck = millis();
-      lastCheckHeading = heading;
-      continue;
-    }
-    inTolSince = 0;
+    // Power: cruise, then slow down linearly over the last TURN_SLOW_DEG
+    float p = TURN_MAX_POWER;
+    if (aerr < TURN_SLOW_DEG)
+      p = TURN_MIN_POWER + (TURN_MAX_POWER - TURN_MIN_POWER) * (aerr / TURN_SLOW_DEG);
 
-    if (millis() - lastCheck >= STALL_CHECK_MS) {
-      if (fabs(heading - lastCheckHeading) < STALL_MIN_MOVE) {
-        boost += BOOST_STEP;
-      } else {
-        boost = max(0.0f, boost - BOOST_STEP);
+    // Soft start: don't slam from 0 to full power
+    unsigned long el = millis() - start;
+    if (el < TURN_RAMP_MS)
+      p = min(p, TURN_START_POWER + (TURN_MAX_POWER - TURN_START_POWER) * (float)el / TURN_RAMP_MS);
+
+    // Stuck? add a little power. Moving? drop the extra power fast.
+    if (fabs(headingRate) < TURN_STUCK_RATE) {
+      if (stuckSince == 0) stuckSince = millis();
+      if (millis() - stuckSince >= TURN_STUCK_MS) {
+        boost = min(boost + TURN_BOOST_STEP, TURN_MAX_BOOST);
+        stuckSince = millis();
       }
-      lastCheck = millis();
-      lastCheckHeading = heading;
+    } else {
+      stuckSince = 0;
+      boost *= 0.98;                       // loop runs ~1-2 kHz: extra power fades in ~0.05 s
+      if (boost < 0.01) boost = 0;
     }
 
-    float s = constrain(fabs(err) * KP, MIN_SPEED, MAX_SPEED) + boost;
-    s = min(s, MAX_TURN_POWER);
+    float s = min(p + boost, TURN_ABS_MAX_POWER);
     if (err < 0) s = -s;
     motorMove(leftside,   s);
     motorMove(rightside, -s);
+
+    if (millis() - lastPrint > 200) {
+      lastPrint = millis();
+      Serial.print("Turning... heading: "); Serial.print(heading, 1);
+      Serial.print("  error: ");  Serial.print(err, 1);
+      Serial.print("  rate: ");   Serial.print(headingRate, 0);
+      Serial.print("  power: ");  Serial.print(fabs(s), 2);
+      Serial.print("  boost: ");  Serial.println(boost, 2);
+    }
   }
   robotStop();
+}
+
+// Waits until the robot has stopped rotating (or maxMs).
+void waitTurnStill(unsigned long maxMs = 400) {
+  unsigned long t = millis(), stillSince = 0;
+  while (millis() - t < maxMs) {
+    updateHeading();
+    if (fabs(headingRate) < 3.0) {
+      if (stillSince == 0) stillSince = millis();
+      if (millis() - stillSince > 60) break;
+    } else stillSince = 0;
+  }
+}
+
+void turnToHeading(float target) {
+  int tries = 0;
+  for (; tries < TURN_MAX_TRIES; tries++) {
+    updateHeading();
+    if (fabs(wrapAngle(target - heading)) <= TURN_DONE_DEG) break;
+    turnMove(target);
+    waitTurnStill();
+  }
+  robotStop();
+  Serial.print("Turn done: error ");
+  Serial.print(wrapAngle(target - heading), 1);
+  Serial.print(" deg, moves used: ");
+  Serial.println(tries);
   pauseWithHeading(move_del);
 }
 
@@ -261,6 +307,15 @@ void resetDirection()  { resetHeading(); goalHeading = 0; }   // "current way = 
 void turnR()      { setGoal(goalHeading + RIGHT_TURN_DEG);       turnToHeading(goalHeading); }
 void turnL()      { setGoal(goalHeading - RIGHT_TURN_DEG);       turnToHeading(goalHeading); }
 void turnAround() { setGoal(goalHeading + 2 * RIGHT_TURN_DEG);   turnToHeading(goalHeading); }
+
+// Turn by any angle relative to where the robot should be facing.
+// + = right, - = left (same direction as turnR / turnL).
+//   turnBy(15);    15 deg more to the right
+//   turnBy(-15);   15 deg back to the left
+void turnBy(float deg) {
+  setGoal(goalHeading + deg * (RIGHT_TURN_DEG > 0 ? 1 : -1));
+  turnToHeading(goalHeading);
+}
 
 // Drive along goalHeading - no angle argument needed.
 void forwardUntil(float stopCm, int sensor = FRONT_SENSOR, float speed = FORWARD_SPEED) {

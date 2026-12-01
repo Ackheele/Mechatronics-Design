@@ -19,17 +19,23 @@ const long          I2C_CLOCK_HZ   = 100000; // 100 kHz is more noise-tolerant t
 // ---- State ----
 float gyroZ_bias = 0;
 float heading    = 0;             // degrees, read this from anywhere
+float headingRate = 0;            // deg/s, how fast heading is changing right now (same sign as heading)
 unsigned long lastMicros;
 unsigned long imuErrors = 0;      // failed gyro reads (I2C noise / timeouts)
 
 void i2cBegin() {
   Wire.begin();
   Wire.setClock(I2C_CLOCK_HZ);
-#if defined(WIRE_HAS_TIMEOUT)
+  // Called directly (no #if check): Arduino AVR Boards 1.8.8 has it. If this line
+  // ever fails to compile, the error shows which Wire.h is really being used.
   Wire.setWireTimeout(I2C_TIMEOUT_US, true);   // true = reset the I2C hardware on timeout
-#else
-  #warning "This Arduino core has no Wire timeout: update Arduino AVR Boards in the Boards Manager"
-#endif
+}
+
+// Printed once at startup so you can SEE whether the freeze protection is active.
+void i2cPrintTimeoutStatus() {
+  Serial.print("I2C timeout: ON (");
+  Serial.print(I2C_TIMEOUT_US);
+  Serial.println(" us) - a stuck IMU read can't freeze the robot");
 }
 
 // ---------- Low-level (only used inside this file) ----------
@@ -42,15 +48,36 @@ void writeReg(uint8_t reg, uint8_t val) {
 
 void writeReg(uint8_t reg, uint8_t val);
 
-// Called when a gyro read fails: count it, and after a timeout wake the MPU again.
+// Frees an I2C bus that the MPU is holding stuck (SDA held LOW mid-byte).
+// The Wire timeout only resets the ARDUINO's side; if the MPU itself is stuck,
+// every read after that fails. Clocking SCL up to 9 times lets the MPU finish
+// its byte and let go. Pins are only ever pulled LOW or released (never driven
+// HIGH), so the 3.3 V IMU never sees 5 V.
+void i2cRecover() {
+  Wire.end();
+  pinMode(SDA, INPUT_PULLUP);
+  pinMode(SCL, INPUT_PULLUP);
+  delayMicroseconds(10);
+  for (int i = 0; i < 9 && digitalRead(SDA) == LOW; i++) {
+    pinMode(SCL, OUTPUT); digitalWrite(SCL, LOW);  delayMicroseconds(10);   // SCL low
+    pinMode(SCL, INPUT_PULLUP);                    delayMicroseconds(10);   // SCL released
+  }
+  // STOP condition: SDA low -> high while SCL is high
+  pinMode(SDA, OUTPUT); digitalWrite(SDA, LOW); delayMicroseconds(10);
+  pinMode(SDA, INPUT_PULLUP);                   delayMicroseconds(10);
+
+  i2cBegin();
+  writeReg(0x6B, 0x00);   // wake up
+  writeReg(0x1B, 0x08);   // gyro ±500 deg/s
+  writeReg(0x1A, 0x03);   // low-pass filter
+}
+
+// Called when a gyro read fails: count it, free the bus, wake the MPU again.
 void imuReadFailed() {
   imuErrors++;
-#if defined(WIRE_HAS_TIMEOUT)
-  if (Wire.getWireTimeoutFlag()) {
-    Wire.clearWireTimeoutFlag();
-    writeReg(0x6B, 0x00);          // make sure the MPU is awake after the bus reset
-  }
-#endif
+  Wire.clearWireTimeoutFlag();
+  i2cRecover();
+  lastMicros = micros();   // don't count the recovery time as rotation
   if (imuErrors % 20 == 1) {
     Serial.print("WARNING: IMU I2C read failed (");
     Serial.print(imuErrors);
@@ -95,6 +122,7 @@ void mpuInit() {
   writeReg(0x1B, 0x08);   // gyro ±500 deg/s
   writeReg(0x1A, 0x03);   // low-pass filter
   Serial.println("IMU OK at 0x68");
+  i2cPrintTimeoutStatus();
 }
 
 void calibrateGyro() {
@@ -127,6 +155,7 @@ void updateHeading() {
   lastMicros = now;
   float rate = (readGyroZRaw() - gyroZ_bias) / GYRO_SENS;
   heading -= rate * dt;
+  headingRate = -rate;
 }
 
 // Like delay(), but keeps heading tracking alive.

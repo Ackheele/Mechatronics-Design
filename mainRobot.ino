@@ -7,7 +7,7 @@
 
 // ---- Modes ----
 const bool ENCODER_TEST_MODE = false;  // true = Serial-controlled encoder test (never drives off). ROBOT ON A BOX!
-const bool DIAGNOSTIC_MODE = true;    // true = only print heading + all ultrasonics (never drives off)
+const bool DIAGNOSTIC_MODE = false;    // true = only print heading + all ultrasonics (never drives off)
 const bool DIAG_MOTORS_ON  = false;   // with DIAGNOSTIC_MODE: spin the wheels too. PUT THE ROBOT ON A BOX FIRST!
 const float DIAG_MOTOR_POWER = 0.4;   // same as FORWARD_SPEED, so the electrical noise matches real driving
 const bool USE_ARM = false;
@@ -89,16 +89,6 @@ void runDiagnostic() {
   }
 }
 
-// ---- Encoder test: type commands in the Serial Monitor (115200, "Newline") ----
-//   R 1     right side, 1 wheel turn forward
-//   L -2    left side, 2 turns backward
-//   L 0.5   half a turn
-//   W       watch counts with motors off (turn a wheel by hand to calibrate)
-//   Z       zero both counts
-//   F 10    drive 10 cm forward (F -10 = backward)  <- robot ON THE FLOOR for this one
-//   M R     follow the RIGHT wall at ~5 cm, stop at the first gap   <- on the floor, next to a wall
-//   M L 7   follow the LEFT wall at 7 cm, stop at the first gap
-//   S       print front / right / left distances once (check the 5 cm side gap)
 void runEncoderTest() {
   robotStop();
   Serial.println();
@@ -146,116 +136,155 @@ void runEncoderTest() {
   }
 }
 
+void startUp(){
+  imuInit();
+  resetDirection();          // current way the robot faces = 0
+  ultrasonicInit();
+  encodersBegin();
+  armInit();
+
+  moveOut(START);
+  delay(2000);
+  moveOut(HOME);
+}
+
 void phaseA(){
-  driveUntilDistance(0, 13, FRONT_SENSOR, 0.35);
-  turnToHeading(90);
-  driveUntilDistance(90, 25, FRONT_SENSOR, 0.35);
-  driveUntilDistance(90, 10, FRONT_SENSOR, 0.30);
-  turnToHeading(180);
+  Serial.println("PHASE A");
+  driveUntilDistance(0, 15, FRONT_SENSOR, 0.50);
+  driveCm(3);
+  turnR();
+  driveUntilDistance(90, 25, FRONT_SENSOR, 0.45);
+  driveUntilDistance(90, 10, FRONT_SENSOR, 0.45);
+  driveCm(5);
+  turnR();
   robotStop();
+  imuInit();
+  resetDirection(); 
 }
 
 void phaseB(){
-  driveUntilDistance(0, 13, FRONT_SENSOR, 0.35);
-  turnToHeading(90);
-  driveUntilDistance(90, 13, FRONT_SENSOR, 0.35);
-  turnToHeading(180);
-  driveUntilDistance(180, 13, FRONT_SENSOR, 0.35);
-}
-
-
-// ---- Setup ----
-void setup() {
-  robotStop();
-
-  Serial.begin(115200);
-  imuInit();
-  resetDirection();          // current way the robot faces = 0
-
-  Serial.print("Initial heading: ");
-  Serial.println(heading, 1);
-
-  encodersBegin();
-
-  if (USE_ARM) {
-    armInit();
-    moveHome(HOME);
-    Serial.println("MOVED HOME");
-    return;
-  }
-
-  delay(1000);
-
-  //ultrasonicInit();
-
-
-  // Encoder test mode (never returns)
-  if (ENCODER_TEST_MODE) {
-    runEncoderTest();
-  }
-  // Or call it straight from code, e.g.:
-  //   spinWheel(RIGHT_SIDE, 1);    // one full turn, right side
-  //   spinWheel(LEFT_SIDE, 3);     // three turns, left side
-  //   driveCm(10);                 // 10 cm straight forward (both encoders averaged)
-
-  // Diagnostic mode (never returns)
-  if (DIAGNOSTIC_MODE) {
-    runDiagnostic();
-  }
-
-  // Troubleshooting
-  
-  // ---- New style: relative turns, no angles to keep track of ----
-  //forwardUntil(6);            // drive until 13 cm from the front wall
-  //turnL();
-  //robotStop();
-  //delay(1000);                     // 90 deg left of where it should be facing
-  //forwardUntil(6);
-  //turnL();
-  //forwardUntil(6);
-
-  //turnAround();
-  // resetDirection();            // only if the robot was re-placed / re-aligned by hand
-  //
-  // followRightWall();           // along the right wall at ~5 cm, stops at the first gap
-  // followLeftWall(7.0);         // along the left wall at 7 cm
-  // if (followRightWall() == WALL_GAP) { driveCm(10); turnR(); }   // react to why it stopped
-
-  // ---- Original movement sequence ----
-
-  // Start of Phase A, goes forward turns left, goes forward, turns right, goes forward
-  //phaseA();
-  //delay(1000);
-  //imuInit();
-  //phaseB();
-  
-  // At start of phase B, goes down the ramp, stops infront of the maze
-  //driveUntilDistance(90, 10, FRONT_SENSOR, 0.5);
-  //turnToHeading(180);
-  //driveUntilDistance(180, 10, FRONT_SENSOR, 0.4);
-  //turnToHeading(270);
-  //driveUntilDistance(270, 40, FRONT_SENSOR, 0.4);
-  //turnToHeading(0);
-  Serial.println("FOLLOWING LEFT WALL");
-  driveCm(15);
-  followLeftWall();
+  Serial.println("PHASE B");
+  driveCm(25);
+  followRightWall();
   driveCm(3);
   turnR();
+  driveCm(20);
+  followRightWall();
+  driveCm(3);
+  turnR();
+  driveCm(20);
+  followRightWall();
+  turnR();
+  imuInit();
+  resetDirection(); 
+}
+
+void phaseC(){
+  Serial.println("PHASE C");
+  driveCm(15);
+  followLeftWall();
+  //driveCm();
+  turnR();
+  turnBy(10);
+  driveCm(1);     // 15° more to the right
   delay(1000);
-  driveCm(-20);
+  boxdrop(DROP);
+  delay(1000);
+  driveCm(-1); 
+  turnBy(-10);
+  moveOut(HOME);
+  driveCm(-25);
   turnR();
   delay(1000);
-  driveCm(20);
+  moveOut(PICKUP);
+  driveCm(26);
+  turnBy(8);
   delay(1000);
-  driveCm(-20);
+  driveCm(3);
+  delay(2000);
+  moveHome(HOME);
+  delay(1000);
+  driveCm(-3);
+  turnBy(-8);
+
+  delay(1000); // PICKUP
+  driveCm(-26);
   turnL();
   driveCm(20);
   turnR();
   driveCm(15);
   followRightWall();
+  driveCm(4);
+  turnL();
+
+
+  imuInit();
+  resetDirection(); 
+  // OUT OF MAZE
+  driveCm(15);
+  followLeftWall();
+  driveCm(3);
+  turnL();
+  followLeftWall();
+  driveCm(3);
+  turnL();
+  driveUntilDistance(180, 15, FRONT_SENSOR, 0.45);
+  boxdrop(DROP); // DROP OFF
+
   
 
+  
+
+
+}
+
+
+// ---- Setup ----
+void setup() {
+  Serial.begin(115200);
+
+  if (ENCODER_TEST_MODE) {
+    runEncoderTest();
+  }
+  
+  // Diagnostic mode (never returns)
+  if (DIAGNOSTIC_MODE) {
+    runDiagnostic();
+  }
+
+  startUp();
+  moveHome(HOME);
+  
+  //Start of Phase A, goes forward turns left, goes forward, turns right, goes forward
+  phaseA();
+  pauseWithHeading(1000);
+  phaseB();
+  pauseWithHeading(1000);
+  phaseC();
+  //driveUntilDistance(0, 5, BOTTOM_SENSOR, 0.30);
+
+  Serial.println("PICKING UP...");
+
+
+  //servoRelease(largeSV, largeSV_PIN);
+  //servoRelease(linkSV,  linkSV_PIN);
+  //bucketSV.detach();
+  /*
+  followRightWall();
+  driveCm(3);
+  turnR();
+  driveCm(15);
+  followRightWall();
+  driveCm(4);
+  turnR();
+
+  phaseC();
+
+  //phaseC();
   robotStop();
+  */
+
+  //followRightWall(7.0);
 
   if (USE_ARM) {
     armToPickup();

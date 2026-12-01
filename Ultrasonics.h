@@ -21,7 +21,10 @@ const char* US_NAMES[NUM_US] = {"Bottom", "Top", "Right", "Left"};
 
 // ---- Settings ----
 const unsigned long US_TIMEOUT_US = 12000;   // ~200 cm max range
-const float MIN_VALID_CM          = 3.0;     // closer than this = bad reading
+const float MIN_VALID_CM          = 3.0;     // below this the HC-SR04 is in its blind zone: the reading is still
+                                             // RETURNED (so a wall touching the robot = small number, not "nothing"),
+                                             // but usTooClose[] is set because the exact value isn't accurate
+const float US_GLITCH_CM          = 1.0;     // below this it's physically impossible for an HC-SR04 -> noise, -1
 const float MAX_VALID_CM          = 200.0;
 const unsigned long US_GAP_MS     = 20;      // quiet time between sensors in readAllUltrasonics()
 const unsigned long US_SAME_SENSOR_MS = 60;  // same sensor asked again sooner -> return its last value
@@ -84,14 +87,15 @@ float pingCm(int i) {
   if (us == 0) { usNoEcho[i]++; return -1; }
 
   float cm = us / 58.0;
-  usTooClose[i] = (cm < MIN_VALID_CM);       // -1 below can mean "touching the wall", not "nothing there"
-  if (cm < MIN_VALID_CM || cm > MAX_VALID_CM) { usRange[i]++; return -1; }
+  if (cm < US_GLITCH_CM || cm > MAX_VALID_CM) { usRange[i]++; return -1; }   // noise spike / too far
+  usTooClose[i] = (cm < MIN_VALID_CM);       // very close: returned, but flagged as rough
 
   usGood[i]++;
   return cm;
 }
 
-// Returns cm, or -1 for no echo / bad reading.
+// Returns cm, or -1 for no echo / noise / out of range.
+// A wall closer than MIN_VALID_CM still returns its (rough) distance, e.g. 2.4.
 // Safe to call as often as you like: it never pings faster than the sensors can handle.
 float readUltrasonicCm(int i) {
   if (i < 0 || i >= NUM_US) return -1;

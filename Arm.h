@@ -10,9 +10,11 @@ struct Pose {
 };
 
 // ---- EDIT THESE ----
-Pose HOME   = {170, 180, 175};
-Pose PICKUP = { 20, 160,   5};
-Pose DROP = {20, 165, 60};
+Pose HOME      = {150, 130, 180};
+Pose PICKUP    = { 15, 110,   0};
+Pose DROP      = { 50, 115, 0};
+Pose FINALDROP = {100, 115,   0};
+Pose START     = {150, 130,   0};   // kept: mainRobot.ino still uses moveOut(START)
 // --------------------
 
 Servo largeSV;
@@ -30,13 +32,20 @@ void moveSlow(Servo &s, int &pos, int to, int stepDelay) {
   }
 }
 
-void moveOut(Pose p) {
-  moveSlow(bucketSV, bucketPos, p.bucket, 5);
-  moveSlow(linkSV,   linkPos,   p.link,   15);
-  moveSlow(largeSV,  largePos,  p.large,  10);
+void servoRelease(Servo &s, int pin) {
+  s.detach();
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, LOW);   // no pulses at all, guaranteed
 }
 
+// Going out: link first, then base, then bucket
+void moveOut(Pose p) {
+  moveSlow(linkSV,   linkPos,   p.link,   15);
+  moveSlow(largeSV,  largePos,  p.large,  10);
+  moveSlow(bucketSV, bucketPos, p.bucket, 5);
+}
 
+// Coming home: bucket, tuck link, THEN lift base (easiest on base servo)
 void moveHome(Pose p) {
   moveSlow(bucketSV, bucketPos, p.bucket, 5);
   moveSlow(linkSV,   linkPos,   p.link,   15);
@@ -60,15 +69,15 @@ void armInit() {
 }
 
 void boxdrop(Pose p){
-  moveSlow(linkSV,   linkPos,   p.link,   15);
   moveSlow(largeSV,  largePos,  p.large,  20);
+  moveSlow(linkSV,   linkPos,   p.link,   15);
   moveSlow(bucketSV, bucketPos, p.bucket, 5);
 }
+
 
 void armToPickup() {
   moveOut(PICKUP);
 }
-
 
 void armToHome() {
   moveHome(HOME);

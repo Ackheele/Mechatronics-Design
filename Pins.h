@@ -30,9 +30,9 @@ const int ENC_RL_A_PIN = 32, ENC_RL_B_PIN = 33;      // rear-left
 const int ENC_RR_A_PIN = 36, ENC_RR_B_PIN = 37;      // rear-right
 
 // ---- Servos (signal pins, powered from DC-DC 5 V rail) ----
-const int largeSV_PIN  = 8;    // Servo 1 (medium)
+const int largeSV_PIN  = 10;    // Servo 1 (medium)
 const int linkSV_PIN   = 9;    // Servo 2 (small)
-const int bucketSV_PIN = 10;   // Servo 3 (small)
+const int bucketSV_PIN = 8;   // Servo 3 (small)
 
 // ---- IMU (MPU-6050, 3.3 V) ----
 // SDA = D20, SCL = D21 (hardware I2C, Wire)
